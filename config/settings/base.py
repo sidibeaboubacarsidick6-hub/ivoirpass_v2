@@ -367,7 +367,7 @@ CELERY_BEAT_SCHEDULE = {
     },
     'generate-bceao-report': {
         'task': 'apps.dashboard.tasks.generate_bceao_report',
-        'schedule': crontab(hour=8, day_of_month=1),  # 1er de chaque mois à 8h
+        'schedule': crontab(minute=0, hour=8, day_of_month=1),  # 1er de chaque mois à 8h00 pile
     },
 
     'send-weekly-report': {
