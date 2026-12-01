@@ -367,7 +367,7 @@ CELERY_BEAT_SCHEDULE = {
     },
     'generate-bceao-report': {
         'task': 'apps.dashboard.tasks.generate_bceao_report',
-        'schedule': crontab(hour=8, day_of_month=1),  # 1er de chaque mois à 8h
+        'schedule': crontab(minute=0, hour=8, day_of_month=1),  # 1er de chaque mois à 8h00 pile
     },
 
     'send-weekly-report': {
@@ -419,6 +419,14 @@ PAYDUNYA_API_BASE = (
     'https://app.paydunya.com/sandbox-api/v1'
     if PAYDUNYA_MODE == 'test'
     else 'https://app.paydunya.com/api/v1'
+)
+
+# FEEXPAY
+FEEXPAY_API_TOKEN = config('FEEXPAY_API_TOKEN', default='')
+FEEXPAY_SHOP_ID   = config('FEEXPAY_SHOP_ID',   default='')
+FEEXPAY_BASE_URL  = config(
+    'FEEXPAY_BASE_URL',
+    default='https://api-v2.feexpay.me',
 )
 
 # ============================================
@@ -603,3 +611,5 @@ def _sentry_before_send(event, hint):
                 return None
 
     return event
+
+SMS_SENDER_ID = config('SMS_SENDER_ID', default='DIGITICKETS')
