@@ -280,7 +280,7 @@ CACHES = {
 # ============================================
 # EMAIL
 # ============================================
-DEFAULT_FROM_EMAIL = 'IvoirPass <noreply@ivoirpass.com>'
+DEFAULT_FROM_EMAIL = config('DEFAULT_FROM_EMAIL', default='IvoirPass <noreply@ivoirpass.com>')
 EMAIL_SUBJECT_PREFIX = '[IvoirPass] '
 
 # ============================================
