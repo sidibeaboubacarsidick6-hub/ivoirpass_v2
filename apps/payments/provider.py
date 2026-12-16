@@ -34,6 +34,14 @@ def _load_cinetpay():
     from apps.payments.cinetpay import CinetPayService
     return CinetPayService
 
+def _load_feexpay():
+    """Charge le service FeexPay."""
+    from apps.payments.feexpay import FeexPayService
+    return FeexPayService
+
+def _load_jeko():
+    from apps.payments.jeko import JekoService
+    return JekoService
 
 # Mapping nom → fonction de chargement
 # On utilise des fonctions (et non des imports directs) pour éviter
@@ -42,6 +50,8 @@ def _load_cinetpay():
 _PROVIDERS = {
     'paydunya': _load_paydunya,
     'cinetpay': _load_cinetpay,
+    'feexpay': _load_feexpay,
+    'jeko':     _load_jeko,
 }
 
 
