@@ -22,7 +22,7 @@ class Payment(models.Model):
 
     class Provider(models.TextChoices):
         PAYDUNYA = 'paydunya', 'PayDunya'
-        FEEXPAY  = 'feexpay',  'FeexPay'
+        JEKO     = 'jeko',     'Jeko'
         CINETPAY = 'cinetpay', 'CinetPay'
         JULAYA   = 'julaya',   'Julaya'
         WAVE     = 'wave',     'Wave'

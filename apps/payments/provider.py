@@ -39,6 +39,10 @@ def _load_feexpay():
     from apps.payments.feexpay import FeexPayService
     return FeexPayService
 
+def _load_jeko():
+    from apps.payments.jeko import JekoService
+    return JekoService
+
 # Mapping nom → fonction de chargement
 # On utilise des fonctions (et non des imports directs) pour éviter
 # de charger tous les providers au démarrage : si un module n'existe
@@ -47,6 +51,7 @@ _PROVIDERS = {
     'paydunya': _load_paydunya,
     'cinetpay': _load_cinetpay,
     'feexpay': _load_feexpay,
+    'jeko':     _load_jeko,
 }
 
 

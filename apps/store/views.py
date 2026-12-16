@@ -29,26 +29,30 @@ logger = logging.getLogger(__name__)
 # face à un stock devenu insuffisant entre la création de la
 # commande et la confirmation du paiement.
 # ============================================================
-def _confirm_guest_product_order_safely(order, token, raw_data, source):
-    """..."""
+def _confirm_guest_product_order_safely(order, token, raw_data, source, provider_name='paydunya'):
+    """Confirme une commande boutique invité en tenant compte du provider."""
     try:
-        newly_confirmed = order.mark_as_paid(payment_method='paydunya', payment_reference=token)
+        newly_confirmed = order.mark_as_paid(
+            payment_method=provider_name,
+            payment_reference=token,
+        )
     except ValueError as e:
         logger.error(
             f"[H-2] Commande boutique invité {order.order_number} payée chez "
-            f"PayDunya mais non confirmable ({source}) : {e}"
+            f"{provider_name} mais non confirmable ({source}) : {e}"
         )
         log_action(
             action=AuditLog.Action.PAYMENT_PAID_STOCK_UNAVAILABLE,
             description=(
-                f"Paiement PayDunya encaissé pour la commande boutique invité "
+                f"Paiement {provider_name} encaissé pour la commande boutique invité "
                 f"{order.order_number}, mais confirmation impossible ({source}) : "
                 f"stock produit insuffisant. Intervention manuelle requise "
                 f"(remboursement ou réapprovisionnement)."
             ),
             model_name='GuestProductOrder', object_id=order.order_number,
             metadata={
-                'paydunya_token': token,
+                'provider': provider_name,
+                'provider_reference': token,
                 'amount': str(order.total),
                 'product': order.product.name,
                 'quantity': order.quantity,
@@ -61,14 +65,15 @@ def _confirm_guest_product_order_safely(order, token, raw_data, source):
     if newly_confirmed:
         from apps.payments.models import Payment
         Payment.objects.filter(guest_product_order=order).update(
-            status=Payment.Status.COMPLETED, raw_response=raw_data,
+            status=Payment.Status.COMPLETED,
+            raw_response=raw_data,
             completed_at=timezone.now(),
         )
         log_action(
             action=AuditLog.Action.PAYMENT_SUCCESS,
             description=f"Paiement confirmé ({source}) pour la commande boutique invité {order.order_number}",
             model_name='GuestProductOrder', object_id=order.order_number,
-            metadata={'provider': 'paydunya', 'amount': str(order.total)},
+            metadata={'provider': provider_name, 'amount': str(order.total)},
         )
     return newly_confirmed, False
 
@@ -738,120 +743,93 @@ def guest_buy_product(request, slug):
 
 
 def guest_store_payment_initiate(request, access_token):
-    """Initie le paiement PayDunya pour une commande boutique invité."""
-    from django.conf import settings
-    import requests as req
+    """Initie le paiement pour une commande boutique invité — provider piloté par .env."""
+    from apps.payments.models import Payment
+    from apps.payments.provider import get_payment_service, get_provider_name
 
     order = get_object_or_404(GuestProductOrder, access_token=access_token)
 
     if order.status == GuestProductOrder.Status.PAID:
         return redirect('store:guest_confirmation', access_token=order.access_token)
 
-    base_url    = settings.PAYDUNYA_BASE_URL
-    return_url  = f"{base_url}/boutique/guest/retour/{order.access_token}/"
-    cancel_url  = f"{base_url}/boutique/guest/annulation/{order.access_token}/"
-    webhook_url = f"{base_url}/boutique/guest/webhook/"
-
-    payload = {
-        "store": {
-            "name": "IvoirPass Boutique",
-            "tagline": "Culture ivoirienne",
-            "website_url": base_url,
+    current_provider = get_provider_name()
+    payment, _created = Payment.objects.get_or_create(
+        guest_product_order=order,
+        defaults={
+            'amount': order.total,
+            'currency': 'XOF',
+            'provider': current_provider,
+            'status': Payment.Status.PENDING,
         },
-        "invoice": {
-            "items": {
-                "item_1": {
-                    "name": order.product.name,
-                    "quantity": order.quantity,
-                    "unit_price": str(order.unit_price),
-                    "total_price": str(order.subtotal),
-                    "description": order.product.get_product_type_display(),
-                }
-            },
-            "total_amount": str(int(order.total)),
-            "description": f"Commande boutique {order.order_number}",
-        },
-        "actions": {
-            "cancel_url": cancel_url,
-            "return_url": return_url,
-            "callback_url": webhook_url,
-        },
-        "custom_data": {
-            "guest_store_order_number": order.order_number,
-            "buyer_email": order.email,
-        }
-    }
+    )
+    updates = []
+    if payment.provider != current_provider:
+        payment.provider = current_provider
+        payment.provider_reference = ''
+        payment.paydunya_token = ''
+        updates += ['provider', 'provider_reference', 'paydunya_token']
+    if payment.status != Payment.Status.PENDING:
+        payment.status = Payment.Status.PENDING
+        updates.append('status')
+    if payment.amount != order.total:
+        payment.amount = order.total
+        updates.append('amount')
+    if updates:
+        payment.save(update_fields=updates)
 
-    headers = {
-        'Content-Type': 'application/json',
-        'PAYDUNYA-MASTER-KEY': settings.PAYDUNYA_MASTER_KEY,
-        'PAYDUNYA-PRIVATE-KEY': settings.PAYDUNYA_PRIVATE_KEY,
-        'PAYDUNYA-TOKEN': settings.PAYDUNYA_TOKEN,
-    }
+    service = get_payment_service()
+    result = service.create_guest_invoice(order, request)
 
-    try:
-        response = req.post(
-            settings.PAYDUNYA_API_BASE + '/checkout-invoice/create',
-            json=payload, headers=headers, timeout=30
-        )
-        data = response.json()
+    if result.get('success'):
+        payment.provider_reference = result.get('provider_reference', '')
+        if current_provider == 'paydunya':
+            payment.paydunya_token = result.get('provider_reference', '')  # legacy compat
+        payment.raw_response = result.get('raw', {})
+        payment.save(update_fields=['provider_reference', 'paydunya_token', 'raw_response'])
 
-        if data.get('response_code') == '00':
-            token = data['token']
-            request.session[f'guest_store_token_{order.order_number}'] = token
-            order.payment_reference = token
-            order.save(update_fields=['payment_reference'])
+        order.payment_reference = result.get('provider_reference', '')
+        order.save(update_fields=['payment_reference'])
 
-            from apps.payments.models import Payment
-            Payment.objects.get_or_create(
-                guest_product_order=order,
-                defaults={
-                    'amount': order.total, 'currency': 'XOF',
-                    'provider': Payment.Provider.PAYDUNYA,
-                    'paydunya_token': token, 'status': Payment.Status.PENDING,
-                },
-            )
-
-            log_action(
-                action=AuditLog.Action.PAYMENT_INITIATED,
-                description=f"Paiement initié pour la commande boutique invité {order.order_number}",
-                model_name='GuestProductOrder', object_id=order.order_number,
-                metadata={'amount': str(order.total), 'provider': 'paydunya'},
-                ip_address=get_client_ip(request),
-            )
-            return redirect(data['response_text'])
-        else:
-            log_action(
-                action=AuditLog.Action.PAYMENT_FAILED,
-                description=f"Échec d'initiation du paiement boutique invité {order.order_number}",
-                model_name='GuestProductOrder', object_id=order.order_number,
-                metadata={'reason': str(data.get('response_text', ''))[:200]},
-                ip_address=get_client_ip(request),
-            )
-            messages.error(request, f"Erreur PayDunya : {data.get('response_text')}")
-
-    except Exception as e:
         log_action(
-            action=AuditLog.Action.PAYMENT_FAILED,
-            description=f"Erreur connexion PayDunya (boutique invité) {order.order_number}",
+            action=AuditLog.Action.PAYMENT_INITIATED,
+            description=f"Paiement initié pour la commande boutique invité {order.order_number} via {current_provider}",
             model_name='GuestProductOrder', object_id=order.order_number,
-            metadata={'reason': str(e)[:200]},
+            metadata={'amount': str(order.total), 'provider': current_provider},
             ip_address=get_client_ip(request),
         )
-        messages.error(request, f"Erreur connexion : {e}")
 
+        payment_url = (result.get('payment_url') or '').strip()
+        if payment_url:
+            return redirect(payment_url)
+
+        messages.info(request, "📱 Vérifiez votre téléphone pour valider le paiement.")
+        return redirect('store:guest_confirmation', access_token=order.access_token)
+
+    # Échec
+    payment.status = Payment.Status.FAILED
+    payment.raw_response = result.get('raw', {})
+    payment.save(update_fields=['status', 'raw_response'])
+    log_action(
+        action=AuditLog.Action.PAYMENT_FAILED,
+        description=f"Échec initiation paiement boutique invité {order.order_number}",
+        model_name='GuestProductOrder', object_id=order.order_number,
+        metadata={'provider': current_provider, 'reason': str(result.get('error', ''))[:200]},
+        ip_address=get_client_ip(request),
+    )
+    messages.error(request, f"Impossible d'initier le paiement : {result.get('error', 'Erreur inconnue')}")
     return redirect('store:detail', slug=order.product.slug)
 
 
 def guest_store_payment_return(request, access_token):
-    """Retour paiement PayDunya — boutique invité."""
-    from apps.payments.provider import get_payment_service
+    """Retour paiement — boutique invité. Provider piloté par .env."""
+    from apps.payments.provider import get_payment_service, get_provider_name
 
     order = get_object_or_404(GuestProductOrder, access_token=access_token)
 
     if order.status == GuestProductOrder.Status.PAID:
         return redirect('store:guest_confirmation', access_token=access_token)
 
+    current_provider = get_provider_name()
     token = (
         request.GET.get('token', '').strip()
         or request.session.get(f'guest_store_token_{order.order_number}', '')
@@ -860,11 +838,11 @@ def guest_store_payment_return(request, access_token):
 
     if token:
         result = get_payment_service().verify_payment(token)
-        status = result.get('status', '') or result.get('data', {}).get('invoice', {}).get('status', '')
+        status = result.get('status', '')
 
         if result.get('success') and status == 'completed':
             newly_confirmed, stock_conflict = _confirm_guest_product_order_safely(
-                order, token, result, source='retour'
+                order, token, result, source='retour', provider_name=current_provider,
             )
             if newly_confirmed:
                 try:
@@ -900,92 +878,141 @@ def guest_store_confirmation(request, access_token):
 @csrf_exempt
 @require_POST
 @ratelimit(key='ip', rate='30/m', block=True)
+@csrf_exempt
+@require_POST
+@ratelimit(key='ip', rate='30/m', block=True)
 def guest_store_webhook(request):
-    """Webhook PayDunya boutique invité."""
+    """Webhook boutique invité — provider piloté par .env."""
+    from django.http import HttpResponse
+    from .models import GuestProductOrder
+    from apps.payments.models import Payment
+    from apps.payments.provider import get_payment_service, get_provider_name
+
+    current_provider = get_provider_name()
+    logger.warning(
+        "WEBHOOK BOUTIQUE RECU — provider=%s, IP=%s, Body[:200]=%s",
+        current_provider,
+        request.META.get('REMOTE_ADDR', '?'),
+        (request.body or b'')[:200],
+    )
 
     if not request.body:
         return HttpResponse('EMPTY', status=200)
 
-    from apps.payments.provider import get_payment_service
-    if not get_payment_service().verify_webhook_signature(request):
-        logger.error("Guest store webhook rejeté : signature PayDunya invalide")
+    service = get_payment_service()
+    if not service.verify_webhook_signature(request):
         log_action(
             action=AuditLog.Action.PAYMENT_FAILED,
-            description="Webhook boutique invité rejeté : signature PayDunya invalide",
+            description=f"Webhook boutique invité rejeté : signature {current_provider} invalide",
             model_name='GuestProductOrder', object_id='',
             ip_address=get_client_ip(request),
         )
         return HttpResponse('FORBIDDEN', status=403)
 
     try:
-        data = json.loads(request.body)
-        invoice_data = data.get('data', {})
-        custom_data  = invoice_data.get('custom_data', {})
-        status       = invoice_data.get('invoice', {}).get('status', '')
-        token        = invoice_data.get('invoiceToken', '')
-        order_number = custom_data.get('guest_store_order_number', '')
+        parsed = service.parse_webhook(request)
+    except Exception as exc:
+        logger.exception("Webhook boutique %s parse error: %s", current_provider, exc)
+        return HttpResponse('OK', status=200)
 
-        result = {}
-        if token and status == 'completed':
-            result = get_payment_service().verify_payment(token)
-            if result.get('status') != 'completed':
-                logger.warning(f"Guest store webhook: paiement non confirmé par API - {token}")
-                return HttpResponse('OK', status=200)
+    order_number = parsed.get('order_number', '')
+    reference = parsed.get('provider_reference', '')
+    status = parsed.get('status', '')
+    raw = parsed.get('raw', {})
 
-        if status == 'completed' and order_number:
+    logger.info(
+        "Webhook boutique %s — order=%s, ref=%s, status=%s",
+        current_provider, order_number, reference, status,
+    )
+
+    if status != 'completed' or not order_number:
+        return HttpResponse('OK', status=200)
+
+    try:
+        order = GuestProductOrder.objects.get(
+            order_number=order_number,
+            status=GuestProductOrder.Status.PENDING,
+        )
+    except GuestProductOrder.DoesNotExist:
+        log_action(
+            action=AuditLog.Action.PAYMENT_FAILED,
+            description=f"Webhook boutique {current_provider} : commande {order_number} introuvable/annulée",
+            model_name='GuestProductOrder', object_id=order_number,
+            ip_address=get_client_ip(request),
+        )
+        return HttpResponse('OK', status=200)
+
+    # Garde-fou provider.
+    payment = Payment.objects.filter(
+        guest_product_order=order, provider=current_provider,
+    ).first()
+    if not payment:
+        logger.critical(
+            "Webhook boutique %s : aucune Payment pour %s (provider mismatch)",
+            current_provider, order_number,
+        )
+        log_action(
+            action=AuditLog.Action.PAYMENT_FAILED,
+            description=f"Webhook boutique {current_provider} : Payment absente pour {order_number}",
+            model_name='GuestProductOrder', object_id=order_number,
+            ip_address=get_client_ip(request),
+        )
+        return HttpResponse('PROVIDER_MISMATCH', status=400)
+
+    # Vérification serveur-à-serveur.
+    verify_result = service.verify_payment(reference)
+    if verify_result.get('amount') is None:
+        webhook_amount = (raw or {}).get('amount') or (raw or {}).get('amountCents')
+        if webhook_amount is not None:
             try:
-                order = GuestProductOrder.objects.get(
-                    order_number=order_number,
-                    status=GuestProductOrder.Status.PENDING
-                )
+                amt = int(webhook_amount)
+                if current_provider == 'jeko' and amt > 1000:
+                    amt = amt // 100  # Jeko = centimes.
+                verify_result['amount'] = amt
+            except (TypeError, ValueError):
+                pass
 
-                # 🔒 VÉRIFICATION MONTANT + BINDING TOKEN (ajout sécurité 2026-10-08)
-                from apps.payments.verification import verify_payment_amount_and_binding
-                verif = verify_payment_amount_and_binding(result, order, token)
-                if not verif['ok']:
-                    logger.critical(
-                        "Webhook boutique invité PayDunya rejeté (commande %s, token %s) : %s — attendu=%s, reçu=%s",
-                        order.order_number, token, verif['reason'],
-                        verif.get('expected'), verif.get('received'),
-                    )
-                    log_action(
-                        action=AuditLog.Action.PAYMENT_FAILED,
-                        description=(
-                            f"Webhook boutique invité PayDunya rejeté pour la commande {order.order_number} : "
-                            f"{verif['reason']} (attendu={verif.get('expected')}, "
-                            f"reçu={verif.get('received')})"
-                        ),
-                        model_name='Payment', object_id=order.order_number,
-                        metadata={
-                            'reason': verif['reason'],
-                            'expected': str(verif.get('expected')),
-                            'received': str(verif.get('received')),
-                        },
-                        ip_address=get_client_ip(request),
-                    )
-                    return HttpResponse('VERIFICATION_FAILED', status=400)
-
-                newly_confirmed, stock_conflict = _confirm_guest_product_order_safely(
-                    order, token, data, source='webhook'
-                )
-                if newly_confirmed:
-                    try:
-                        from apps.notifications.service import NotificationService
-                        NotificationService.guest_store_order_confirmed(order)
-                    except Exception as e:
-                        logger.error(f"Email guest store erreur (webhook) : {e}")
-            except GuestProductOrder.DoesNotExist:
-                log_action(
-                    action=AuditLog.Action.PAYMENT_FAILED,
-                    description=f"Webhook boutique invité : commande {order_number} introuvable ou déjà traitée",
-                    model_name='GuestProductOrder', object_id=order.order_number,
-                    ip_address=get_client_ip(request),
-                )
-
+    if not (verify_result.get('success') and verify_result.get('status') == 'completed'):
+        log_action(
+            action=AuditLog.Action.PAYMENT_FAILED,
+            description=f"Webhook boutique {current_provider} : vérif API échouée pour {order_number}",
+            model_name='GuestProductOrder', object_id=order_number,
+            ip_address=get_client_ip(request),
+        )
         return HttpResponse('OK', status=200)
-    except Exception as e:
-        logger.error(f"Guest store webhook error: {e}")
-        return HttpResponse('OK', status=200)
+
+    # Vérification montant + binding.
+    from apps.payments.verification import verify_payment_amount_and_binding
+    verif = verify_payment_amount_and_binding(verify_result, order, reference)
+    if not verif['ok']:
+        logger.critical(
+            "Webhook boutique %s rejeté (%s) : %s attendu=%s reçu=%s",
+            current_provider, order_number, verif['reason'],
+            verif.get('expected'), verif.get('received'),
+        )
+        log_action(
+            action=AuditLog.Action.PAYMENT_FAILED,
+            description=f"Webhook boutique {current_provider} rejeté {order_number} : {verif['reason']}",
+            model_name='GuestProductOrder', object_id=order_number,
+            metadata={
+                'expected': str(verif.get('expected')),
+                'received': str(verif.get('received')),
+            },
+            ip_address=get_client_ip(request),
+        )
+        return HttpResponse('VERIFICATION_FAILED', status=400)
+
+    newly_confirmed, stock_conflict = _confirm_guest_product_order_safely(
+        order, reference, raw, source='webhook', provider_name=current_provider,
+    )
+    if newly_confirmed:
+        try:
+            from apps.notifications.service import NotificationService
+            NotificationService.guest_store_order_confirmed(order)
+        except Exception as e:
+            logger.error(f"Email guest store erreur (webhook) : {e}")
+
+    return HttpResponse('OK', status=200)
 
 
 def guest_download_file(request, token):

@@ -421,13 +421,20 @@ PAYDUNYA_API_BASE = (
     else 'https://app.paydunya.com/api/v1'
 )
 
-# FEEXPAY
-FEEXPAY_API_TOKEN = config('FEEXPAY_API_TOKEN', default='')
-FEEXPAY_SHOP_ID   = config('FEEXPAY_SHOP_ID',   default='')
-FEEXPAY_BASE_URL  = config(
-    'FEEXPAY_BASE_URL',
-    default='https://api-v2.feexpay.me',
-)
+# ── CINETPAY ──────────────────────────────────────────────────
+CINETPAY_API_KEY       = config('CINETPAY_API_KEY',       default='')
+CINETPAY_SITE_ID       = config('CINETPAY_SITE_ID',       default='')
+CINETPAY_API_BASE      = config('CINETPAY_API_BASE',      default='https://api-checkout.cinetpay.com/v2')
+CINETPAY_WEBHOOK_SECRET = config('CINETPAY_WEBHOOK_SECRET', default='')
+
+
+# ── JEKO ──────────────────────────────────────────────────────
+JEKO_API_KEY        = config('JEKO_API_KEY',        default='')
+JEKO_API_KEY_ID     = config('JEKO_API_KEY_ID',     default='')
+JEKO_BASE_URL       = config('JEKO_BASE_URL',       default='https://api.jeko.africa')
+JEKO_STORE_ID       = config('JEKO_STORE_ID',       default='')  # si vide → auto-fetch
+JEKO_WEBHOOK_SECRET = config('JEKO_WEBHOOK_SECRET', default='')
+JEKO_PAYMENT_METHOD = config('JEKO_PAYMENT_METHOD', default='jeko')  # jeko|wave|orange|mtn|moov|djamo
 
 # ============================================
 # ASSISTANT IA (CHATBOT)

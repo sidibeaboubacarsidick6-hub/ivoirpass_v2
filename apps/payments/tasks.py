@@ -62,14 +62,19 @@ def reconcile_pending_payments(self):
     ).select_related('order', 'guest_order', 'product_order', 'guest_product_order')
 
     # 🛡️ En preprod/prod, on ne doit JAMAIS toucher aux tokens test_
+    # 🛡️ En preprod/prod, on ne doit JAMAIS toucher aux tokens test_
     if settings.PAYDUNYA_MODE != 'test':
-        candidates = candidates.exclude(paydunya_token__startswith='test_')
+        from django.db.models import Q
+        candidates = candidates.exclude(
+            Q(paydunya_token__startswith='test_') |
+            Q(provider_reference__startswith='test_')
+        )
 
     checked = recovered = marked_failed = anomalies = 0
     anomaly_details = []
 
     for payment in candidates:
-        token = payment.paydunya_token
+        token = payment.provider_reference or payment.paydunya_token
 
         if not token:
             if payment.created_at <= anomaly_age:

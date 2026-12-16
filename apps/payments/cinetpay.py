@@ -171,11 +171,21 @@ class CinetPayService:
     # ------------------------------------------------------------------
     # 2. CREATION FACTURE (INIT) - FLUX LEGACY / COMPTE
     # ------------------------------------------------------------------
+    @staticmethod
+    def _detect_scope(order):
+        """Détecte si la commande concerne la boutique ou les billets."""
+        cls_name = order.__class__.__name__
+        if 'Product' in cls_name:
+            return 'boutique', '/boutique/guest'
+        return 'billets', '/billets/guest'
+
     @classmethod
     def create_invoice(cls, order, request):
         """
         Crée une facture CinetPay et retourne l'URL de paiement
         vers laquelle rediriger l'acheteur.
+        Les URLs de retour et de notification sont adaptées
+        automatiquement au scope boutique ou billets.
         """
         api_key = cls._api_key()
         site_id = cls._site_id()
@@ -186,34 +196,36 @@ class CinetPayService:
                 'error': 'CINETPAY_API_KEY ou CINETPAY_SITE_ID non configuré.',
             }
 
-        base_url = getattr(settings, 'PAYDUNYA_BASE_URL', 'https://ivoirpass.com')
+        base_url = getattr(
+            settings, 'PAYDUNYA_BASE_URL', 'https://ivoirpass.com'
+        ).rstrip('/')
+        scope, prefix = cls._detect_scope(order)
 
-        # transaction_id unique (CinetPay l'exige)
-        transaction_id = getattr(order, 'order_number', '') or str(getattr(order, 'uuid', ''))
+        transaction_id = (
+            getattr(order, 'order_number', '')
+            or str(getattr(order, 'uuid', ''))
+        )
+        token_url = getattr(order, 'access_token', '') or transaction_id
 
-        # Construction des URLs absolues pour CinetPay
-        return_url = f"{base_url}/paiements/retour/{transaction_id}/"
-        notify_url = f"{base_url}/paiements/webhook/"
+        # URLs adaptées au scope (boutique vs billets).
+        return_url = f"{base_url}{prefix}/retour/{token_url}/"
+        notify_url = f"{base_url}{prefix}/webhook/"
 
-        # Description lisible
         description = f"Commande {transaction_id} — IvoirPass"
-
-        # Metadata : on y met l'order_number pour le retrouver côté webhook
-        # (CinetPay le renverra dans cpm_custom)
-        metadata = transaction_id
+        metadata = transaction_id  # Renvoyé dans cpm_custom.
 
         payload = {
-            'apikey':       api_key,
-            'site_id':      site_id,
+            'apikey':         api_key,
+            'site_id':        site_id,
             'transaction_id': transaction_id,
-            'amount':       int(order.total),
-            'currency':     'XOF',
-            'description':  description,
-            'return_url':   return_url,
-            'notify_url':   notify_url,
-            'channels':     'MOBILE_MONEY',
-            'metadata':     metadata,
-            'lang':         'fr',
+            'amount':         int(order.total),
+            'currency':       'XOF',
+            'description':    description,
+            'return_url':     return_url,
+            'notify_url':     notify_url,
+            'channels':       'MOBILE_MONEY',
+            'metadata':       metadata,
+            'lang':           'fr',
         }
 
         try:
@@ -225,28 +237,33 @@ class CinetPayService:
             )
             data = _safe_json(response, 'create_invoice')
         except requests.RequestException as exc:
-            logger.error("CinetPay create_invoice : erreur réseau %s", exc)
+            logger.error("CinetPay create_invoice (%s) : erreur réseau %s", scope, exc)
             return {'success': False, 'error': str(exc)}
 
         code = str(data.get('code', '')).strip()
         if code in ('201', '00', '0'):
+            response_data = data.get('data') or {}
             payment_url = (
-                data.get('data', {}).get('payment_url')
+                response_data.get('payment_url')
                 or data.get('payment_url')
                 or ''
             )
             token = (
-                data.get('data', {}).get('payment_token')
+                response_data.get('payment_token')
                 or data.get('payment_token')
                 or transaction_id
             )
             if not payment_url:
-                logger.error("CinetPay : payment_url absente dans la réponse : %s", data)
+                logger.error("CinetPay : payment_url absente : %s", data)
                 return {'success': False, 'error': 'payment_url manquante.'}
 
-            return {'success': True, 'token': token, 'payment_url': payment_url}
+            return {
+                'success': True,
+                'token': token,
+                'payment_url': payment_url,
+            }
 
-        logger.error("CinetPay create_invoice : échec — %s", data)
+        logger.error("CinetPay create_invoice (%s) : échec — %s", scope, data)
         return {
             'success': False,
             'error': data.get('message') or data.get('description') or 'Erreur CinetPay.',
