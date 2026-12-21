@@ -188,10 +188,12 @@ class JekoService:
             'currency':    'XOF',
             'reference':   reference,
             'paymentDetails': {
-                'type':          'redirect',
-                'paymentMethod': method,
-                'successUrl':    urls['success'],
-                'errorUrl':      urls['error'],
+                'type': 'redirect',
+                'data': {
+                    'successUrl':    urls['success'],
+                    'errorUrl':      urls['error'],
+                    'paymentMethod': method,
+                },
             },
         }
 

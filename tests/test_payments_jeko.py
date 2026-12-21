@@ -77,9 +77,15 @@ class JekoServiceTests(TestCase):
         JekoService.create_invoice(order, None)
 
         args, kwargs = mock_post.call_args
-        self.assertIn('/boutique/guest/', kwargs['json']['paymentDetails']['successUrl'])
-        self.assertIn('/boutique/guest/', kwargs['json']['paymentDetails']['errorUrl'])
-
+        # ✅ NOUVELLE STRUCTURE : URLs sous paymentDetails.data
+        self.assertIn(
+            '/boutique/guest/',
+            kwargs['json']['paymentDetails']['data']['successUrl'],
+        )
+        self.assertIn(
+            '/boutique/guest/',
+            kwargs['json']['paymentDetails']['data']['errorUrl'],
+        )
     @patch('apps.payments.jeko.requests.post')
     def test_create_invoice_rejects_non_multiple_100(self, mock_post):
         order = self._make_order(total=Decimal('10.33'))
