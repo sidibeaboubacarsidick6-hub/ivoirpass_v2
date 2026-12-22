@@ -149,11 +149,16 @@ class JekoService:
         base = getattr(settings, 'SITE_URL', 'https://ivoirpass.com').rstrip('/')
         _, prefix = cls._detect_scope(order)
         token = getattr(order, 'access_token', '')
+        # ⚠️ Pour Jeko : errorUrl = même URL que successUrl (/retour/).
+        # Raison : Jeko n'a pas de "vrai cancel" — le bouton "retour" déclenche
+        # l'errorUrl. On ne veut pas marquer la commande CANCELLED car
+        # l'utilisateur peut vouloir réessayer avec un autre opérateur.
+        # guest_payment_return ne confirme pas (paiement PENDING) mais ne
+        # marque pas CANCELLED → l'utilisateur peut retenter.
         return {
             'success': f"{base}{prefix}/retour/{token}/",
-            'error':   f"{base}{prefix}/annulation/{token}/",
+            'error':   f"{base}{prefix}/retour/{token}/",
         }
-
     # ------------------------------------------------------------------
     # Création de facture (redirect)
     # ------------------------------------------------------------------
