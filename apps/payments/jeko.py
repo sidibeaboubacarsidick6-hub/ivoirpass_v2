@@ -146,19 +146,39 @@ class JekoService:
 
     @classmethod
     def _build_urls(cls, order):
+        """
+        Construit les URLs de retour pour Jeko.
+
+        - successUrl : page de retour après paiement réussi → confirmation
+        - errorUrl   : "Retour à ma commande" sur la page Jeko → renvoie
+          sur la page initiale (événement ou produit) pour permettre au
+          client de recommencer la commande proprement.
+        """
         base = getattr(settings, 'SITE_URL', 'https://ivoirpass.com').rstrip('/')
-        _, prefix = cls._detect_scope(order)
         token = getattr(order, 'access_token', '')
-        # ⚠️ Pour Jeko : errorUrl = même URL que successUrl (/retour/).
-        # Raison : Jeko n'a pas de "vrai cancel" — le bouton "retour" déclenche
-        # l'errorUrl. On ne veut pas marquer la commande CANCELLED car
-        # l'utilisateur peut vouloir réessayer avec un autre opérateur.
-        # guest_payment_return ne confirme pas (paiement PENDING) mais ne
-        # marque pas CANCELLED → l'utilisateur peut retenter.
-        return {
-            'success': f"{base}{prefix}/retour/{token}/",
-            'error':   f"{base}{prefix}/retour/{token}/",
-        }
+        cls_name = order.__class__.__name__
+
+        if 'Product' in cls_name:
+            # 🛍️ Boutique
+            success = f"{base}/boutique/guest/retour/{token}/"
+            product = getattr(order, 'product', None)
+            slug = getattr(product, 'slug', '') if product else ''
+            error = f"{base}/boutique/{slug}/" if slug else f"{base}/boutique/"
+        else:
+            # 🎫 Billets
+            success = f"{base}/billets/guest/retour/{token}/"
+            first_item = (
+                order.guest_items.select_related('ticket_type__event').first()
+                if hasattr(order, 'guest_items') else None
+            )
+            slug = (
+                first_item.ticket_type.event.slug
+                if first_item and getattr(first_item, 'ticket_type', None)
+                else ''
+            )
+            error = f"{base}/evenements/{slug}/" if slug else f"{base}/evenements/"
+
+        return {'success': success, 'error': error}
     # ------------------------------------------------------------------
     # Création de facture (redirect)
     # ------------------------------------------------------------------

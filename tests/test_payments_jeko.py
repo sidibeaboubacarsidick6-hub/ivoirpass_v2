@@ -58,7 +58,7 @@ class JekoServiceTests(TestCase):
 
     @patch('apps.payments.jeko.requests.post')
     def test_create_invoice_boutique_urls(self, mock_post):
-        """Une GuestProductOrder doit utiliser /boutique/guest dans les URLs."""
+        """Boutique : success = /retour/, error = page produit."""
         mock_resp = MagicMock()
         mock_resp.status_code = 201
         mock_resp.json.return_value = {
@@ -72,20 +72,19 @@ class JekoServiceTests(TestCase):
             access_token = 'tok-store'
             email = 'a@b.com'
             buyer_name = 'A B'
+            product = MagicMock(slug='mon-produit')
 
         order = GuestProductOrder()
         JekoService.create_invoice(order, None)
 
         args, kwargs = mock_post.call_args
-        # ✅ NOUVELLE STRUCTURE : URLs sous paymentDetails.data
-        self.assertIn(
-            '/boutique/guest/',
-            kwargs['json']['paymentDetails']['data']['successUrl'],
-        )
-        self.assertIn(
-            '/boutique/guest/',
-            kwargs['json']['paymentDetails']['data']['errorUrl'],
-        )
+        data = kwargs['json']['paymentDetails']['data']
+
+        # ✅ success = page de retour paiement (inchangé)
+        self.assertIn('/boutique/guest/', data['successUrl'])
+
+        # ✅ error = page produit (nouveau comportement)
+        self.assertIn('/boutique/mon-produit/', data['errorUrl'])
     @patch('apps.payments.jeko.requests.post')
     def test_create_invoice_rejects_non_multiple_100(self, mock_post):
         order = self._make_order(total=Decimal('10.33'))
@@ -158,3 +157,37 @@ class JekoServiceTests(TestCase):
         self.assertEqual(data['order_number'], '')
         self.assertEqual(data['provider_reference'], 'pay_xyz')
         self.assertEqual(data['status'], 'completed')
+
+
+
+
+    @patch('apps.payments.jeko.requests.post')
+    def test_create_invoice_billets_error_returns_to_event_page(self, mock_post):
+        """Billets : errorUrl pointe sur la page événement (pas confirmation)."""
+        mock_resp = MagicMock()
+        mock_resp.status_code = 201
+        mock_resp.json.return_value = {
+            'id': 'pay_ticket', 'redirectUrl': 'https://x',
+        }
+        mock_post.return_value = mock_resp
+
+        # Simule un GuestOrder avec 1 item lié à un événement slug 'mon-event'
+        order = MagicMock()
+        order.total = Decimal('5000')
+        order.order_number = 'IP-2026-EVT'
+        order.access_token = 'tok-evt'
+        order.email = 'a@b.com'
+        order.buyer_name = 'A B'
+        order.__class__.__name__ = 'GuestOrder'
+
+        item = MagicMock()
+        item.ticket_type.event.slug = 'mon-event'
+        order.guest_items.select_related.return_value.first.return_value = item
+
+        JekoService.create_invoice(order, None)
+
+        args, kwargs = mock_post.call_args
+        data = kwargs['json']['paymentDetails']['data']
+
+        self.assertIn('/billets/guest/', data['successUrl'])
+        self.assertIn('/evenements/mon-event/', data['errorUrl'])
