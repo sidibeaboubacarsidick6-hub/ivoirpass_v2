@@ -144,7 +144,7 @@ class JekoServiceTests(TestCase):
                 'id': 'pay_xyz',
                 'status': 'success',
                 'amountCents': 20000,
-                'transactionDetails': {'reference': 'IP-2026-TEST'},
+                'transactionDetails': {'reference': 'IP-2026-TEST-abc123'},
             },
         }).encode()
 
@@ -153,6 +153,8 @@ class JekoServiceTests(TestCase):
         req.headers = {'Jeko-Event': 'TRANSACTION_COMPLETED'}
 
         data = JekoService.parse_webhook(req)
-        self.assertEqual(data['order_number'], 'IP-2026-TEST')
+        # ⚠️ Nouveau contrat : order_number est vide
+        # (la commande est retrouvée via Payment.provider_reference dans la vue webhook)
+        self.assertEqual(data['order_number'], '')
         self.assertEqual(data['provider_reference'], 'pay_xyz')
         self.assertEqual(data['status'], 'completed')
