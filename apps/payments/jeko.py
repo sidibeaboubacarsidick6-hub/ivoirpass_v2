@@ -25,6 +25,7 @@ import hashlib
 import hmac
 import json
 import logging
+import uuid
 
 import requests
 from django.conf import settings
@@ -172,7 +173,11 @@ class JekoService:
             }
 
         # Référence unique 5-100 chars (order_number est déjà unique)
-        reference = str(order.order_number)[:100]
+        # Référence unique par tentative (Jeko exige une référence unique).
+        # On ajoute un suffixe aléatoire pour permettre au client de changer
+        # d'opérateur sans erreur "already exists".
+        suffix = uuid.uuid4().hex[:6]
+        reference = f"{order.order_number}-{suffix}"[:100]
 
         # Montant en CENTIMES + contrainte "multiple de 100"
         try:
@@ -390,14 +395,14 @@ class JekoService:
         }
         normalized = status_map.get(raw_status, 'pending')
 
-        details = inner.get('transactionDetails', {}) or {}
-        reference = details.get('reference') or data.get('reference') or ''
+        # On renvoie l'ID Jeko comme provider_reference.
+        # L'order_number sera retrouvé dans la vue via Payment.provider_reference.
         payment_id = inner.get('id') or data.get('id') or ''
 
         return {
-            'order_number':      reference,
+            'order_number':       '',          # ← vide, retrouvé via Payment
             'provider_reference': str(payment_id),
-            'status':            normalized,
-            'event_type':        event_type,
-            'raw':               data,
+            'status':             normalized,
+            'event_type':         event_type,
+            'raw':                data,
         }

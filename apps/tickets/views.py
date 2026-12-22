@@ -444,14 +444,41 @@ def guest_webhook(request):
     logger.info("Webhook %s — order=%s, ref=%s, status=%s",
                 current_provider, order_number, reference, status)
 
-    if status != 'completed' or not order_number:
+    if status != 'completed':
         return HttpResponse('OK', status=200)
 
-    try:
-        order = GuestOrder.objects.get(
-            order_number=order_number, status=GuestOrder.Status.PENDING,
-        )
-    except GuestOrder.DoesNotExist:
+    # Si order_number est vide (cas Jeko), on retrouve la commande via Payment
+    order = None
+    if not order_number and reference:
+        from apps.payments.models import Payment
+        payment = Payment.objects.filter(
+            provider_reference=reference,
+        ).first()
+        if payment and payment.guest_order:
+            order = payment.guest_order
+            order_number = order.order_number
+        else:
+            logger.error(
+                "Webhook %s : aucun Payment trouvé pour la référence %s",
+                current_provider, reference,
+            )
+            return HttpResponse('ORDER_NOT_FOUND', status=404)
+    else:
+        try:
+            order = GuestOrder.objects.get(
+                order_number=order_number, status=GuestOrder.Status.PENDING,
+            )
+        except GuestOrder.DoesNotExist:
+            log_action(
+                action=AuditLog.Action.PAYMENT_FAILED,
+                description=f"Webhook {current_provider} : commande {order_number} introuvable/annulée",
+                model_name='Payment', object_id=order_number,
+                ip_address=get_client_ip(request),
+            )
+            return HttpResponse('OK', status=200)
+
+    if not order:
+        return HttpResponse('ORDER_NOT_FOUND', status=404)
         log_action(
             action=AuditLog.Action.PAYMENT_FAILED,
             description=f"Webhook {current_provider} : commande {order_number} introuvable/annulée",
