@@ -51,9 +51,8 @@
           </div>
 
           <div class="text-center mt-4">
-            <a href="{% url 'tickets:guest_confirmation' access_token=order.access_token %}"
-               class="text-muted small">
-              ← Retour à ma commande
+            <a href="{{ checkout_url }}" class="text-muted small">
+              ← Retour à l'achat
             </a>
           </div>
         </div>

@@ -786,10 +786,12 @@ def guest_store_payment_initiate(request, access_token):
         valid_codes = [c for c, _ in operators]
 
         if not method or method not in valid_codes:
+            from django.urls import reverse
             return render(request, 'store/choose_operator.html', {
                 'order': order,
                 'operators': operators,
                 'provider': current_provider,
+                'checkout_url': reverse('store:guest_buy', kwargs={'slug': order.product.slug}),
             })
 
         result = service.create_guest_invoice(order, request, payment_method=method)
@@ -941,41 +943,15 @@ def guest_store_webhook(request):
         current_provider, order_number, reference, status,
     )
 
-    if status != 'completed':
+    if status != 'completed' or not order_number:
         return HttpResponse('OK', status=200)
 
-    order = None
-    if not order_number and reference:
-        from apps.payments.models import Payment
-        payment = Payment.objects.filter(
-            provider_reference=reference,
-        ).first()
-        if payment and payment.guest_product_order:
-            order = payment.guest_product_order
-            order_number = order.order_number
-        else:
-            logger.error(
-                "Webhook boutique %s : aucun Payment pour la référence %s",
-                current_provider, reference,
-            )
-            return HttpResponse('ORDER_NOT_FOUND', status=404)
-    else:
-        try:
-            order = GuestProductOrder.objects.get(
-                order_number=order_number,
-                status=GuestProductOrder.Status.PENDING,
-            )
-        except GuestProductOrder.DoesNotExist:
-            log_action(
-                action=AuditLog.Action.PAYMENT_FAILED,
-                description=f"Webhook boutique {current_provider} : commande {order_number} introuvable/annulée",
-                model_name='GuestProductOrder', object_id=order_number,
-                ip_address=get_client_ip(request),
-            )
-            return HttpResponse('OK', status=200)
-
-    if not order:
-        return HttpResponse('ORDER_NOT_FOUND', status=404)
+    try:
+        order = GuestProductOrder.objects.get(
+            order_number=order_number,
+            status=GuestProductOrder.Status.PENDING,
+        )
+    except GuestProductOrder.DoesNotExist:
         log_action(
             action=AuditLog.Action.PAYMENT_FAILED,
             description=f"Webhook boutique {current_provider} : commande {order_number} introuvable/annulée",

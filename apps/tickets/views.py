@@ -181,10 +181,18 @@ def guest_payment_initiate(request, access_token):
         valid_codes = [c for c, _ in operators]
 
         if not method or method not in valid_codes:
+            from django.urls import reverse
+            first_item = order.guest_items.select_related('ticket_type__event').first()
+            event_slug = first_item.ticket_type.event.slug if first_item else ''
+            checkout_url = (
+                reverse('tickets:guest_checkout', kwargs={'slug': event_slug})
+                if event_slug else reverse('events:list')
+            )
             return render(request, 'tickets/choose_operator.html', {
                 'order': order,
                 'operators': operators,
                 'provider': current_provider,
+                'checkout_url': checkout_url,
             })
 
         result = service.create_guest_invoice(order, request, payment_method=method)
