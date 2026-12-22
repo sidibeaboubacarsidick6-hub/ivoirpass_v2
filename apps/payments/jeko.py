@@ -47,6 +47,17 @@ def _safe_json(response, endpoint=''):
 
 
 class JekoService:
+    # 🎯 Sélection opérateur par le client (pas de page hébergée "Pay with Jeko")
+    NEEDS_OPERATOR_SELECTION = True
+    OPERATORS = [
+        ('wave',   'Wave'),
+        ('orange', 'Orange Money'),
+        ('mtn',    'MTN Mobile Money'),
+        ('moov',   'Moov Money'),
+        ('djamo',  'Djamo'),
+    ]
+    DEFAULT_OPERATOR = 'wave'
+
     # ------------------------------------------------------------------
     # Config
     # ------------------------------------------------------------------

@@ -56,7 +56,8 @@ class JekoStoreFlowTests(TestCase):
             },
         )
         url = reverse('store:guest_payment', kwargs={'access_token': self.order.access_token})
-        response = self.client.get(url)
+        # ⚠️ Ajout : ?method=wave (sélecteur d'opérateur)
+        response = self.client.get(f"{url}?method=wave")
 
         self.assertEqual(response.status_code, 302)
         self.assertIn('checkout.jeko.africa', response.url)
@@ -66,3 +67,21 @@ class JekoStoreFlowTests(TestCase):
         self.assertEqual(payment.provider_reference, 'jeko_pay_xyz')
         # Legacy PayDunya field doit rester vide pour Jeko
         self.assertEqual(payment.paydunya_token, '')
+
+    def test_initiate_sans_method_affiche_selecteur(self):
+        """Sans ?method → page de sélection des opérateurs."""
+        url = reverse('store:guest_payment', kwargs={'access_token': self.order.access_token})
+        response = self.client.get(url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, 'store/choose_operator.html')
+        self.assertContains(response, 'Wave')
+        self.assertContains(response, 'Orange')
+
+    def test_initiate_method_invalide_affiche_selecteur(self):
+        """?method=xxx invalide → page de sélection (sécurité)."""
+        url = reverse('store:guest_payment', kwargs={'access_token': self.order.access_token})
+        response = self.client.get(f"{url}?method=xxx")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, 'store/choose_operator.html')

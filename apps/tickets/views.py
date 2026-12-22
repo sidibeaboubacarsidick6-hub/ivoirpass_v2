@@ -173,8 +173,23 @@ def guest_payment_initiate(request, access_token):
         payment.save(update_fields=updates)
 
     service = get_payment_service()
-    # Au lieu de : result = service.create_guest_invoice(order, request)
-    result = service.create_guest_invoice(order, request)
+
+    # 🎯 Sélecteur d'opérateur pour les providers qui le nécessitent (Jeko)
+    if getattr(service, 'NEEDS_OPERATOR_SELECTION', False):
+        method = request.GET.get('method', '').strip().lower()
+        operators = getattr(service, 'OPERATORS', [])
+        valid_codes = [c for c, _ in operators]
+
+        if not method or method not in valid_codes:
+            return render(request, 'tickets/choose_operator.html', {
+                'order': order,
+                'operators': operators,
+                'provider': current_provider,
+            })
+
+        result = service.create_guest_invoice(order, request, payment_method=method)
+    else:
+        result = service.create_guest_invoice(order, request)
 
     if result['success']:
         payment.provider_reference = result['provider_reference']

@@ -80,6 +80,7 @@ class CinetPayService:
     Service CinetPay — implémentation des méthodes du contrat
     provider de paiement.
     """
+    NEEDS_OPERATOR_SELECTION = False  # Page hébergée → pas de sélecteur IvoirPass
 
     # ------------------------------------------------------------------
     # CONFIGURATION

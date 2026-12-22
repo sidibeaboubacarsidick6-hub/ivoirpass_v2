@@ -46,6 +46,7 @@ def _safe_json(response, endpoint=''):
 
 class PayDunyaService:
     """Service pour interagir avec l'API PayDunya."""
+    NEEDS_OPERATOR_SELECTION = False  # Page hébergée → pas de sélecteur IvoirPass
 
     @classmethod
     def verify_webhook_signature(cls, request):

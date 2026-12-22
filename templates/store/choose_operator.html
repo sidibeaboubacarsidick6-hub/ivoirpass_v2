@@ -1,0 +1,65 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}Choisir un moyen de paiement - IvoirPass{% endblock %}
+
+{% block content %}
+<div class="container py-5">
+  <div class="row justify-content-center">
+    <div class="col-lg-6">
+
+      <nav aria-label="breadcrumb" class="mb-4">
+        <ol class="breadcrumb">
+          <li class="breadcrumb-item">
+            <a href="{% url 'store:guest_confirmation' access_token=order.access_token %}">Confirmation</a>
+          </li>
+          <li class="breadcrumb-item active">Paiement</li>
+        </ol>
+      </nav>
+
+      <div class="card shadow-sm border-0" style="border-radius:12px;">
+        <div class="card-body p-4">
+          <h2 class="fw-bold mb-3">
+            <i class="bi bi-credit-card text-orange me-2"></i>
+            Choisissez votre moyen de paiement
+          </h2>
+
+          <div class="alert alert-light border mb-4">
+            <div class="d-flex justify-content-between">
+              <div>
+                <small class="text-muted d-block">Commande</small>
+                <strong>{{ order.order_number }}</strong>
+              </div>
+              <div class="text-end">
+                <small class="text-muted d-block">Montant</small>
+                <strong class="text-success">{{ order.total|floatformat:0 }} FCFA</strong>
+              </div>
+            </div>
+          </div>
+
+          <p class="text-muted mb-3">Sélectionnez votre opérateur :</p>
+
+          <div class="row g-3">
+            {% for code, label in operators %}
+            <div class="col-6">
+              <a href="?method={{ code }}"
+                 class="btn btn-outline-dark btn-lg w-100 py-3 d-flex align-items-center justify-content-center">
+                {{ label }}
+              </a>
+            </div>
+            {% endfor %}
+          </div>
+
+          <div class="text-center mt-4">
+            <a href="{% url 'store:guest_confirmation' access_token=order.access_token %}"
+               class="text-muted small">
+              ← Retour à ma commande
+            </a>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</div>
+{% endblock %}
